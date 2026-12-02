@@ -187,7 +187,7 @@ const SERIES = [
     ]
   },
   {
-    titre: "Homes",
+    titre: "Houses emotions",
 	  dossier: "test", images: [
 	  	"test1.jpg",
 		  "test2.jpg",
