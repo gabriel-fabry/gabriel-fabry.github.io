@@ -257,6 +257,23 @@ const SERIES = [
           "Arles12.jpeg",
           "Arles13.jpeg"
         ]
+      },
+      {
+        titre: "Ballons & Voitures",
+        dossier: "Ballons&voitures",
+        images: [
+          "Ballons&voitures_v2_scan_ 0.jpeg",
+          "Ballons&voitures_v2_scan_ 1.jpeg",
+          "Ballons&voitures_v2_scan_ 2.jpeg",
+          "Ballons&voitures_v2_scan_ 3.jpeg",
+          "Ballons&voitures_v2_scan_ 4.jpeg",
+          "Ballons&voitures_v2_scan_ 5.jpeg",
+          "Ballons&voitures_v2_scan_ 6.jpeg",
+          "Ballons&voitures_v2_scan_ 7.jpeg",
+          "Ballons&voitures_v2_scan_ 8.jpeg",
+          "Ballons&voitures_v2_scan_ 9.jpeg",
+          "Ballons&voitures_v2_scan_ 10.jpeg",
+        ]
       }
     ]
   }
