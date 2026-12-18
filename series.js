@@ -223,20 +223,20 @@ const SERIES = [
     titre: "Auto-editions",
     sous: [
       {
-        titre: "18 images",
-        dossier: "18images",
+        titre: "(vingt-quatre images)",
+        dossier: "24images",
         images: [
-          "Edition_1 0.jpg",
-          "Edition_1 1.jpg",
-          "Edition_1 2.jpg",
-          "Edition_1 3.jpg",
-          "Edition_1 4.jpg",
-          "Edition_1 5.jpg",
-          "Edition_1 6.jpg",
-          "Edition_1 7.jpg",
-          "Edition_1 8.jpg",
-          "Edition_1 9.jpg",
-          "Edition_1 10.jpg"
+          "24images_v2_scan_ 0.jpg",
+          "24images_v2_scan_ 1.jpg",
+          "24images_v2_scan_ 2.jpg",
+          "24images_v2_scan_ 3.jpg",
+          "24images_v2_scan_ 4.jpg",
+          "24images_v2_scan_ 5.jpg",
+          "24images_v2_scan_ 6.jpg",
+          "24images_v2_scan_ 7.jpg",
+          "24images_v2_scan_ 8.jpg",
+          "24images_v2_scan_ 9.jpg",
+          "24images_v2_scan_ 10.jpg"
         ]
       },
       {
