@@ -825,6 +825,10 @@ const ModeMusique = (function () {
   // REGLAGE : NOMBRE DE COLONNES DE CARACTERES
   const COLONNES = 100;
 
+  // Melodie : Moussorgski, "Il vecchio castello" (1874), d'apres la partition Mutopia.
+  // Chaque touche jouee avance d'une note.
+  const MELODIE = [63,68,71,70,68,64,68,68,63,66,64,63,64,63,61,63,56,58,59,61,59,58,59,56,68,75,80,63,68,71,70,68,64,68,68,63,64,66,68,69,71,73,66,68,69,68,63,68,66,64,63,61,59,58,59,58,61,59,58,59,56,76,76,78,76,75,76,76,78,76,75,76,74,81,81,80,78,76,80,78,76,75,73,71,70,71,70,73,71,70,71,68,76,76,78,76,75,76,76,78,76,75,76,74,81,80,81,78,76,80,78,80,75,76,75,76,75,73,71,70,71,70,73,71,70,71,68,68,75,80,63,68,71,70,68,64,68,68,75,68,69,68,69,70,77,70,72,71,72,73,80,73,74,75,74,73,74,75,74,73,74,75,74,73,80,78,76,75,73,71,70,71,70,73,71,70,71,68,63,68,71,70,68,64,68,68,76,68,68,69,68,69,70,77,70,70,72,71,72,73,80,73,73,74,75,74,73,74,75,74,73,74,75,74,73,80,78,76,80,76,75,73,75,71,70,71,70,73,71,70,76,76,78,76,75,76,76,78,76,75,73,80,78,76,70,71,70,73,71,70,63,68,71,70,68,64,68,68,63,66,64,63,64,63,61,63,56,64,63,62,61,58,75,80];
+  let position = 0;
   const notes = new Map(), tenues = new Set(), ondes = new Map();
   const voix = new Float32Array(40);
   let octave = 4, volume = 0.25, sustain = false;
@@ -851,7 +855,8 @@ const ModeMusique = (function () {
     if (!audio()) return;
     if (notes.has(i)) stoppe(i, true);
     const osc = ctx.createOscillator(), gain = ctx.createGain();
-    const midi = 12 * (octave + 1) + i;
+    const midi = MELODIE[position] + 12 * (octave - 4);
+    position = (position + 1) % MELODIE.length;
     osc.type = 'triangle';
     osc.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
     gain.gain.setValueAtTime(0, ctx.currentTime);
@@ -1043,6 +1048,7 @@ const ModeMusique = (function () {
   function activer() {
     if (!preparerGL()) return;
     actif = true;
+    position = 0; // on reprend au debut du morceau
     audio();
     cadre.appendChild(vue);
     bouton.setAttribute('aria-pressed', 'true');
