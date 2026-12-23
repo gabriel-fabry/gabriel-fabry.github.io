@@ -783,6 +783,26 @@
     .mouche.boss.secoue { animation: none; }
     .chien-dort.tremble { animation: none; }
   }
+  /* --- MODE MUSIQUE : NOTE ET EFFET ASCII (ordinateur) --- */
+  aside .bouton-musique { pointer-events: auto; }
+  .bouton-musique {
+    position: absolute;
+    z-index: 3;
+    /* REGLAGE : ICONE MUSIQUE */
+    left: calc(-112px - var(--marge));
+    bottom: 0;
+    padding: 0; margin: 0;
+    border: none; background: none;
+    line-height: 1;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .bouton-musique svg { display: block; width: 28px; height: 28px; fill: currentColor; }
+  .bouton-musique[aria-pressed="true"] { color: var(--bleu); }
+  .ascii-vue { position: absolute; z-index: 6; pointer-events: none; }
+  /* pas de mode musique sur mobile */
+  @media (max-width: 760px) {
+    .bouton-musique { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -797,6 +817,280 @@
 <canvas id="canvas-explosion"></canvas>
 
 <script src="series.js"></script>
+<script>
+/* --- MODE MUSIQUE : effet ASCII sur l'image d'accueil, sons au clavier (ordinateur) --- */
+const ModeMusique = (function () {
+  const TOUCHES = ['KeyA','KeyW','KeyS','KeyE','KeyD','KeyF','KeyT','KeyG','KeyY','KeyH','KeyU','KeyJ','KeyK','KeyO','KeyL','KeyP','Semicolon','Quote'];
+  const CARACTERES = ' .:-=+*#%@'; // du plus sombre au plus clair
+  // REGLAGE : NOMBRE DE COLONNES DE CARACTERES
+  const COLONNES = 100;
+
+  const notes = new Map(), tenues = new Set(), ondes = new Map();
+  const voix = new Float32Array(40);
+  let octave = 4, volume = 0.25, sustain = false;
+  let ctx = null, sortie = null;
+  let actif = false, image = 0;
+  let bouton = null, cadre = null, fond = null;
+  let vue = null, gl = null, u = null;
+  const melange = document.createElement('canvas');
+  const m2 = melange.getContext('2d');
+
+  /* -- son -- */
+  function audio() {
+    if (!ctx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return false;
+      ctx = new Ctx();
+      sortie = ctx.createDynamicsCompressor();
+      sortie.connect(ctx.destination);
+    }
+    ctx.resume();
+    return true;
+  }
+  function joue(i) {
+    if (!audio()) return;
+    if (notes.has(i)) stoppe(i, true);
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    const midi = 12 * (octave + 1) + i;
+    osc.type = 'triangle';
+    osc.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
+    gain.gain.setValueAtTime(0, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(volume, ctx.currentTime + 0.01);
+    osc.connect(gain).connect(sortie);
+    osc.start();
+    notes.set(i, { osc: osc, gain: gain, midi: midi });
+    const o = ondes.get(midi);
+    ondes.set(midi, { debut: performance.now(), amp: o ? o.amp : 0 });
+    tenues.add(i);
+  }
+  function stoppe(i, force) {
+    tenues.delete(i);
+    const n = notes.get(i);
+    if (!n || (sustain && !force)) return;
+    n.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.12);
+    n.osc.stop(ctx.currentTime + 0.8);
+    notes.delete(i);
+  }
+  function toutCouper() {
+    sustain = false;
+    Array.from(notes.keys()).forEach(function (i) { stoppe(i, true); });
+    tenues.clear();
+  }
+  function pedale(active) {
+    sustain = active;
+    if (!active) Array.from(notes.keys()).forEach(function (i) { if (!tenues.has(i)) stoppe(i); });
+  }
+
+  /* -- clavier (seulement quand le mode est actif) -- */
+  addEventListener('keydown', function (e) {
+    if (!actif || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.matches && e.target.matches('input, textarea')) return;
+    const i = TOUCHES.indexOf(e.code);
+    if (i < 0 && ['Tab','KeyZ','KeyX','KeyC','KeyV'].indexOf(e.code) < 0) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (i >= 0) joue(i);
+    else if (e.code === 'Tab') pedale(true);
+    else {
+      if (e.code === 'KeyZ') octave = Math.max(1, octave - 1);
+      if (e.code === 'KeyX') octave = Math.min(7, octave + 1);
+      if (e.code === 'KeyC') volume = Math.max(0.05, volume - 0.05);
+      if (e.code === 'KeyV') volume = Math.min(0.5, volume + 0.05);
+    }
+  });
+  addEventListener('keyup', function (e) {
+    if (!actif) return;
+    if (e.code === 'Tab') pedale(false);
+    const i = TOUCHES.indexOf(e.code);
+    if (i >= 0) stoppe(i);
+  });
+  addEventListener('blur', toutCouper);
+
+  /* -- effet -- */
+  function preparerGL() {
+    if (gl && !gl.isContextLost()) return true;
+    vue = document.createElement('canvas');
+    vue.className = 'ascii-vue';
+    vue.setAttribute('aria-hidden', 'true');
+    gl = vue.getContext('webgl');
+    if (!gl) return false;
+    const prog = gl.createProgram();
+    [[gl.VERTEX_SHADER, `attribute vec2 p; varying vec2 uv;
+      void main(){ uv = vec2(p.x+1., 1.-p.y)/2.; gl_Position = vec4(p,0,1); }`],
+     [gl.FRAGMENT_SHADER, `precision mediump float;
+      varying vec2 uv; uniform sampler2D image; uniform float t;
+      uniform vec4 voix[10]; // angle, note, intensite, duree
+      uniform sampler2D lettres; uniform vec2 grille;
+      void main(){
+        vec2 p = (floor(uv*grille)+.5)/grille;
+        vec2 q = p + .006*vec2(sin(p.y*7.+t), cos(p.x*6.+t*1.3));
+        for (int i = 0; i < 10; i++) {
+          vec4 v = voix[i];
+          vec2 c = p - (.5 + .3*vec2(cos(v.x), sin(v.x)));
+          float r = length(c*vec2(1.6, 1.));
+          float portee = .18 + .2*v.w;
+          float e = v.z * exp(-r*r/(portee*portee));
+          q += c/(length(c)+.001) * e * .04 * sin(r*(25. + (v.y-36.)*2.) - t*7.);
+        }
+        vec3 col = texture2D(image, q).rgb;
+        float lum = max(col.r, max(col.g, col.b));
+        float rang = floor(clamp(lum, 0., .999)*10.);
+        vec2 f = fract(uv*grille);
+        float encre = texture2D(lettres, vec2((rang+f.x)/10., f.y)).r;
+        gl_FragColor = vec4(col*encre*1.4, 1.);
+      }`]].forEach(function (d) {
+      const s = gl.createShader(d[0]);
+      gl.shaderSource(s, d[1]); gl.compileShader(s); gl.attachShader(prog, s);
+    });
+    gl.linkProgram(prog); gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+    const p = gl.getAttribLocation(prog, 'p');
+    gl.enableVertexAttribArray(p);
+    gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
+
+    const atlas = document.createElement('canvas');
+    atlas.width = 320; atlas.height = 32;
+    const a = atlas.getContext('2d');
+    a.fillStyle = '#000'; a.fillRect(0, 0, 320, 32);
+    a.fillStyle = '#fff'; a.font = 'bold 32px monospace';
+    a.textAlign = 'center'; a.textBaseline = 'middle';
+    Array.from(CARACTERES).forEach(function (car, i) { a.fillText(car, i * 32 + 16, 16); });
+
+    function nouvelleTexture(unite) {
+      gl.activeTexture(unite);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    }
+    nouvelleTexture(gl.TEXTURE1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
+    nouvelleTexture(gl.TEXTURE0); // la photo, mise a jour a chaque image
+    u = {};
+    ['t', 'grille', 'voix[0]', 'lettres'].forEach(function (n) { u[n] = gl.getUniformLocation(prog, n); });
+    gl.uniform1i(u.lettres, 1);
+    return true;
+  }
+
+  // Reconstitue ce qu'on voit : photo du dessous + photo grattee + calques
+  function composer() {
+    const l = fond.offsetWidth, h = fond.offsetHeight;
+    if (l < 2 || h < 2) return false;
+    const k = Math.min(window.devicePixelRatio || 1, 2, 1024 / Math.max(l, h));
+    const L = Math.round(l * k), H = Math.round(h * k);
+    if (melange.width !== L || melange.height !== H) {
+      melange.width = vue.width = L;
+      melange.height = vue.height = H;
+    }
+    const st = vue.style;
+    st.left = fond.offsetLeft + 'px'; st.top = fond.offsetTop + 'px';
+    st.width = l + 'px'; st.height = h + 'px';
+
+    const r = fond.getBoundingClientRect();
+    const ex = L / r.width, ey = H / r.height;
+    m2.clearRect(0, 0, L, H);
+    const dessous = cadre.querySelector('.photo-dessous');
+    if (dessous && dessous.complete && dessous.naturalWidth && dessous.style.visibility !== 'hidden') {
+      const nw = dessous.naturalWidth, nh = dessous.naturalHeight;
+      const c = Math.max(L / nw, H / nh); // comme object-fit: cover
+      m2.drawImage(dessous, (nw - L / c) / 2, (nh - H / c) / 2, L / c, H / c, 0, 0, L, H);
+    }
+    Array.from(cadre.querySelectorAll('canvas:not(.ascii-vue)'))
+      .map(function (el) { const s = getComputedStyle(el); return { el: el, z: +s.zIndex || 0, a: +s.opacity }; })
+      .sort(function (a, b) { return a.z - b.z; })
+      .forEach(function (c) {
+        const b = c.el.getBoundingClientRect();
+        if (!b.width || !b.height) return;
+        m2.globalAlpha = c.a;
+        m2.drawImage(c.el, (b.left - r.left) * ex, (b.top - r.top) * ey, b.width * ex, b.height * ey);
+        m2.globalAlpha = 1;
+      });
+    return true;
+  }
+
+  function animer(ms) {
+    if (!actif) return;
+    if (!fond.isConnected) { arreter(); return; }
+    if (composer()) {
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, melange);
+      } catch (e) {
+        arreter();
+        alert("Effet indisponible : ouvrez le site depuis un serveur web (pas en double-cliquant sur le fichier).");
+        return;
+      }
+      const jouees = new Set(Array.from(notes.values()).map(function (n) { return n.midi; }));
+      voix.fill(0);
+      let j = 0;
+      Array.from(ondes).reverse().forEach(function (paire) {
+        const midi = paire[0], o = paire[1], on = jouees.has(midi);
+        o.amp += ((on ? 1 : 0) - o.amp) * (on ? 0.2 : 0.05);
+        if (!on && o.amp < 0.01) { ondes.delete(midi); return; }
+        const duree = Math.min(3, (performance.now() - o.debut) / 1000);
+        if (j < 10) voix.set([(midi % 12) * Math.PI / 6, midi, o.amp, duree], 4 * j++);
+      });
+      const col = COLONNES;
+      gl.viewport(0, 0, vue.width, vue.height);
+      gl.uniform2f(u.grille, col, Math.max(1, Math.round(col * vue.height / vue.width)));
+      gl.uniform1f(u.t, ms / 1000);
+      gl.uniform4fv(u['voix[0]'], voix);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    image = requestAnimationFrame(animer);
+  }
+
+  function activer() {
+    if (!preparerGL()) return;
+    actif = true;
+    audio();
+    cadre.appendChild(vue);
+    bouton.setAttribute('aria-pressed', 'true');
+    bouton.title = "Revenir à l'image normale";
+    animer(performance.now());
+  }
+  function arreter() {
+    actif = false;
+    cancelAnimationFrame(image);
+    toutCouper();
+    ondes.clear();
+    if (vue) vue.remove();
+    if (bouton) {
+      bouton.setAttribute('aria-pressed', 'false');
+      bouton.title = 'Mode musique';
+    }
+  }
+
+  // si la fenetre passe en format mobile, on revient a la normale
+  matchMedia('(max-width: 760px)').addEventListener('change', function (e) {
+    if (e.matches && actif) arreter();
+  });
+
+  return {
+    creerBouton: function (leCadre, leCanvas, parent) {
+      cadre = leCadre;
+      fond = leCanvas;
+      bouton = document.createElement('button');
+      bouton.type = 'button';
+      bouton.className = 'bouton-musique';
+      bouton.title = 'Mode musique';
+      bouton.setAttribute('aria-label', 'Mode musique : effet ASCII et clavier sonore');
+      bouton.setAttribute('aria-pressed', 'false');
+      bouton.innerHTML = '<svg viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true"><path d="M5 1h8v9h-1v1H9v-1H8V8h1V7h2V4H6v8H5v1H2v-1H1v-2h1V9h3z"/></svg>';
+      bouton.addEventListener('click', function () {
+        if (actif) arreter(); else activer();
+        bouton.blur(); // evite que les touches restent sur le bouton
+      });
+      parent.appendChild(bouton);
+    },
+    retirer: function () {
+      arreter();
+      if (bouton) bouton.remove();
+      bouton = null;
+    }
+  };
+})();
+</script>
 <script>
 (function () {
   const menu = document.getElementById("menu");
@@ -1185,6 +1479,7 @@
     document.body.classList.remove("planche-ouverte");
     const ancienRafraichir = document.querySelector(".bouton-rafraichir");
     if (ancienRafraichir) ancienRafraichir.remove();
+    ModeMusique.retirer();
     document.querySelectorAll(".chien-dort").forEach(function (el) { el.remove(); });
     arreterChienDort();
     if (!window.matchMedia ||
@@ -2414,6 +2709,7 @@
     } else {
       cadre.appendChild(boutonRafraichir);
     }
+    ModeMusique.creerBouton(cadre, canvas, cadre);
   }
 
   function remplacerFondu(cadre, imgEl, nouvelleSrc, altTexte) {
