@@ -826,9 +826,35 @@ const ModeMusique = (function () {
   const COLONNES = 100;
 
   // Melodie : Moussorgski, "Il vecchio castello" (1874), d'apres la partition Mutopia.
-  // Chaque touche jouee avance d'une note.
+  // Mode 0 : chaque touche jouee avance d'une note.
   const MELODIE = [63,68,71,70,68,64,68,68,63,66,64,63,64,63,61,63,56,58,59,61,59,58,59,56,68,75,80,63,68,71,70,68,64,68,68,63,64,66,68,69,71,73,66,68,69,68,63,68,66,64,63,61,59,58,59,58,61,59,58,59,56,76,76,78,76,75,76,76,78,76,75,76,74,81,81,80,78,76,80,78,76,75,73,71,70,71,70,73,71,70,71,68,76,76,78,76,75,76,76,78,76,75,76,74,81,80,81,78,76,80,78,80,75,76,75,76,75,73,71,70,71,70,73,71,70,71,68,68,75,80,63,68,71,70,68,64,68,68,75,68,69,68,69,70,77,70,72,71,72,73,80,73,74,75,74,73,74,75,74,73,74,75,74,73,80,78,76,75,73,71,70,71,70,73,71,70,71,68,63,68,71,70,68,64,68,68,76,68,68,69,68,69,70,77,70,70,72,71,72,73,80,73,73,74,75,74,73,74,75,74,73,74,75,74,73,80,78,76,80,76,75,73,75,71,70,71,70,73,71,70,76,76,78,76,75,76,76,78,76,75,73,80,78,76,70,71,70,73,71,70,63,68,71,70,68,64,68,68,63,66,64,63,64,63,61,63,56,64,63,62,61,58,75,80];
   let position = 0;
+  let chateau = false; // touche 0 : on ne joue que le Vieux Chateau
+  let timbre = 0;      // touches 1 a 9
+
+  // REGLAGE : LES 9 SONS
+  // ondes : [multiple de la frequence, force, forme, desaccord en cents]
+  // a : attaque, d : vitesse de chute, s : niveau tenu (0 a 1), r : relachement
+  const SONS = [
+    { ondes: [[1,1,'triangle']], a: .01, d: .1, s: 1, r: .12 },                                          // 1 doux
+    { ondes: [[1,1,'sine'],[2,.12,'sine']], a: .08, d: .1, s: 1, r: .15, vibrato: 5 },                   // 2 flute
+    { ondes: [[.5,.4,'sine'],[1,.5,'sine'],[2,.3,'sine'],[4,.2,'sine']], a: .02, d: .1, s: 1, r: .06 },  // 3 orgue
+    { ondes: [[1,.8,'sine'],[2,.3,'sine'],[7,.08,'sine']], a: .005, d: .5, s: .1, r: .15 },              // 4 piano electrique
+    { ondes: [[1,.6,'sine'],[2.76,.35,'sine'],[5.4,.2,'sine']], a: .003, d: .9, s: 0, r: .8 },           // 5 cloche
+    { ondes: [[1,.35,'sawtooth',-8],[1,.35,'sawtooth',8]], a: .25, d: .1, s: 1, r: .35, filtre: 2200 },  // 6 cordes
+    { ondes: [[1,.35,'square']], a: .002, d: .1, s: 1, r: .02 },                                         // 7 jeu video
+    { ondes: [[1,.6,'sawtooth'],[1,.25,'square']], a: .05, d: .2, s: .8, r: .1, filtre: 1400, vibrato: 6 }, // 8 saxophone
+    { ondes: [[2,.8,'sine'],[6,.15,'sine']], a: .002, d: .35, s: 0, r: .3 }                              // 9 boite a musique
+  ];
+
+  // coupe une note en douceur, meme pendant son attaque
+  function eteindre(n) {
+    const t = ctx.currentTime, g = n.gain.gain;
+    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t);
+    else { const v = g.value; g.cancelScheduledValues(t); g.setValueAtTime(v, t); }
+    g.setTargetAtTime(0, t, n.r);
+    n.oscs.forEach(function (o) { o.stop(t + n.r * 7); });
+  }
   const notes = new Map(), tenues = new Set(), ondes = new Map();
   const voix = new Float32Array(40);
   let octave = 4, volume = 0.25, sustain = false;
@@ -854,16 +880,46 @@ const ModeMusique = (function () {
   function joue(i) {
     if (!audio()) return;
     if (notes.has(i)) stoppe(i, true);
-    const osc = ctx.createOscillator(), gain = ctx.createGain();
-    const midi = MELODIE[position] + 12 * (octave - 4);
-    position = (position + 1) % MELODIE.length;
-    osc.type = 'triangle';
-    osc.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
-    gain.gain.setValueAtTime(0, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(volume, ctx.currentTime + 0.01);
-    osc.connect(gain).connect(sortie);
-    osc.start();
-    notes.set(i, { osc: osc, gain: gain, midi: midi });
+    const son = SONS[timbre];
+    let midi = 12 * (octave + 1) + i;
+    if (chateau) {
+      midi = MELODIE[position] + 12 * (octave - 4);
+      position = (position + 1) % MELODIE.length;
+    }
+    const f = 440 * Math.pow(2, (midi - 69) / 12);
+    const t = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(volume, t + son.a);
+    gain.gain.setTargetAtTime(volume * son.s, t + son.a, son.d);
+    let entree = gain;
+    if (son.filtre) {
+      entree = ctx.createBiquadFilter();
+      entree.type = 'lowpass';
+      entree.frequency.value = son.filtre;
+      entree.connect(gain);
+    }
+    gain.connect(sortie);
+    const oscs = son.ondes.map(function (d) {
+      const osc = ctx.createOscillator(), force = ctx.createGain();
+      osc.type = d[2];
+      osc.frequency.value = f * d[0];
+      osc.detune.value = d[3] || 0;
+      force.gain.value = d[1];
+      osc.connect(force).connect(entree);
+      osc.start(t);
+      return osc;
+    });
+    if (son.vibrato) {
+      const lfo = ctx.createOscillator(), ampleur = ctx.createGain();
+      lfo.frequency.value = son.vibrato;
+      ampleur.gain.value = 12; // en cents
+      lfo.connect(ampleur);
+      oscs.forEach(function (osc) { ampleur.connect(osc.detune); });
+      lfo.start(t);
+      oscs.push(lfo);
+    }
+    notes.set(i, { oscs: oscs, gain: gain, midi: midi, r: son.r });
     const o = ondes.get(midi);
     ondes.set(midi, { debut: performance.now(), amp: o ? o.amp : 0 });
     tenues.add(i);
@@ -872,8 +928,7 @@ const ModeMusique = (function () {
     tenues.delete(i);
     const n = notes.get(i);
     if (!n || (sustain && !force)) return;
-    n.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.12);
-    n.osc.stop(ctx.currentTime + 0.8);
+    eteindre(n);
     notes.delete(i);
   }
   function toutCouper() {
@@ -890,6 +945,15 @@ const ModeMusique = (function () {
   addEventListener('keydown', function (e) {
     if (!actif || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.matches && e.target.matches('input, textarea')) return;
+    // chiffres : 1 a 9 changent de son, 0 active / desactive le Vieux Chateau
+    const chiffre = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+    if (chiffre) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (chiffre[1] === '0') { chateau = !chateau; position = 0; }
+      else timbre = Number(chiffre[1]) - 1;
+      return;
+    }
     const i = TOUCHES.indexOf(e.code);
     if (i < 0 && ['Tab','KeyZ','KeyX','KeyC','KeyV'].indexOf(e.code) < 0) return;
     e.preventDefault();
@@ -1048,7 +1112,9 @@ const ModeMusique = (function () {
   function activer() {
     if (!preparerGL()) return;
     actif = true;
-    position = 0; // on reprend au debut du morceau
+    position = 0;
+    chateau = false;
+    timbre = 0;
     audio();
     cadre.appendChild(vue);
     bouton.setAttribute('aria-pressed', 'true');
