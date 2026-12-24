@@ -831,6 +831,8 @@ const ModeMusique = (function () {
   let position = 0;
   let chateau = false; // touche 0 : on ne joue que le Vieux Chateau
   let timbre = 0;      // touches 1 a 9
+  let tremolo = false, reverb = false;             // touches N et M
+  let effets = null, profondeur = null, echo = null;
 
   // REGLAGE : LES 9 SONS
   // ondes : [multiple de la frequence, force, forme, desaccord en cents]
@@ -873,9 +875,41 @@ const ModeMusique = (function () {
       ctx = new Ctx();
       sortie = ctx.createDynamicsCompressor();
       sortie.connect(ctx.destination);
+      creerEffets();
     }
     ctx.resume();
     return true;
+  }
+  // notes -> tremolo -> sortie directe + reverberation
+  function creerEffets() {
+    effets = ctx.createGain();
+    effets.connect(sortie);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 6; // REGLAGE : VITESSE DU TREMOLO
+    profondeur = ctx.createGain();
+    profondeur.gain.value = 0;
+    lfo.connect(profondeur).connect(effets.gain);
+    lfo.start();
+    // reverberation : un bruit qui s'eteint imite une grande salle
+    const duree = 3.5; // REGLAGE : LONGUEUR DE LA REVERBERATION (secondes)
+    const n = Math.floor(ctx.sampleRate * duree);
+    const salle = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = salle.getChannelData(c);
+      for (let k = 0; k < n; k++) d[k] = (Math.random() * 2 - 1) * Math.pow(1 - k / n, 3);
+    }
+    const piece = ctx.createConvolver();
+    piece.buffer = salle;
+    echo = ctx.createGain();
+    echo.gain.value = 0;
+    effets.connect(piece).connect(echo).connect(sortie);
+  }
+  function reglerEffets() {
+    if (!effets) return;
+    const t = ctx.currentTime;
+    effets.gain.setTargetAtTime(tremolo ? .6 : 1, t, .02);
+    profondeur.gain.setTargetAtTime(tremolo ? .4 : 0, t, .02);
+    echo.gain.setTargetAtTime(reverb ? .7 : 0, t, .02); // .7 = force de la reverberation
   }
   function joue(i) {
     if (!audio()) return;
@@ -899,7 +933,7 @@ const ModeMusique = (function () {
       entree.frequency.value = son.filtre;
       entree.connect(gain);
     }
-    gain.connect(sortie);
+    gain.connect(effets);
     const oscs = son.ondes.map(function (d) {
       const osc = ctx.createOscillator(), force = ctx.createGain();
       osc.type = d[2];
@@ -952,6 +986,16 @@ const ModeMusique = (function () {
       if (e.repeat) return;
       if (chiffre[1] === '0') { chateau = !chateau; position = 0; }
       else timbre = Number(chiffre[1]) - 1;
+      return;
+    }
+    // N : tremolo, touche a droite de N : reverberation (position sur le clavier)
+    const lettre = e.code;
+    if (lettre === 'KeyN' || lettre === 'KeyM') {
+      e.preventDefault();
+      if (e.repeat) return;
+      audio();
+      if (lettre === 'KeyN') tremolo = !tremolo; else reverb = !reverb;
+      reglerEffets();
       return;
     }
     const i = TOUCHES.indexOf(e.code);
@@ -1121,6 +1165,8 @@ const ModeMusique = (function () {
     chateau = false;
     timbre = 0;
     audio();
+    tremolo = reverb = false;
+    reglerEffets();
     cadre.appendChild(vue);
     bouton.setAttribute('aria-pressed', 'true');
     bouton.title = "Revenir à l'image normale";
@@ -1130,6 +1176,8 @@ const ModeMusique = (function () {
     actif = false;
     cancelAnimationFrame(image);
     toutCouper();
+    tremolo = reverb = false;
+    reglerEffets();
     ondes.clear();
     if (vue) vue.remove();
     if (bouton) {
