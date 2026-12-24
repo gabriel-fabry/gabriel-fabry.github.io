@@ -1006,7 +1006,12 @@ const ModeMusique = (function () {
         float rang = floor(clamp(lum, 0., .999)*10.);
         vec2 f = fract(uv*grille);
         float encre = texture2D(lettres, vec2((rang+f.x)/10., f.y)).r;
-        gl_FragColor = vec4(col*encre*1.4, 1.);
+        // REGLAGE : COULEURS DE L'EFFET
+        float gris = dot(col, vec3(.299, .587, .114));
+        vec3 vif = clamp(mix(vec3(gris), col, 1.7), 0., 1.); // saturation (1 = normale)
+        vif = pow(vif, vec3(.8));                             // eclaircit (plus petit = plus clair)
+        float fondCase = .5;                                   // couleur derriere les caracteres
+        gl_FragColor = vec4(vif*(fondCase + encre*1.3), 1.);
       }`]].forEach(function (d) {
       const s = gl.createShader(d[0]);
       gl.shaderSource(s, d[1]); gl.compileShader(s); gl.attachShader(prog, s);
