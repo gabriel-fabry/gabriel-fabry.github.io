@@ -838,8 +838,8 @@ const ModeMusique = (function () {
   // ondes : [multiple de la frequence, force, forme, desaccord en cents]
   // a : attaque, d : vitesse de chute, s : niveau tenu (0 a 1), r : relachement
   const SONS = [
-    { ondes: [[1,1,'triangle']], a: .01, d: .1, s: 1, r: .12 },                                          // 1 doux
-    { ondes: [[1,1,'sine'],[2,.12,'sine']], a: .08, d: .1, s: 1, r: .15, vibrato: 5 },                   // 2 flute
+    { ondes: [[1,1,'sine'],[2,.12,'sine']], a: .08, d: .1, s: 1, r: .15, vibrato: 5 },                   // 1 flute (par defaut)
+    { ondes: [[1,1,'triangle']], a: .01, d: .1, s: 1, r: .12 },                                          // 2 doux
     { ondes: [[.5,.4,'sine'],[1,.5,'sine'],[2,.3,'sine'],[4,.2,'sine']], a: .02, d: .1, s: 1, r: .06 },  // 3 orgue
     { ondes: [[1,.8,'sine'],[2,.3,'sine'],[7,.08,'sine']], a: .005, d: .5, s: .1, r: .15 },              // 4 piano electrique
     { ondes: [[1,.6,'sine'],[2.76,.35,'sine'],[5.4,.2,'sine']], a: .003, d: .9, s: 0, r: .8 },           // 5 cloche
@@ -1036,7 +1036,7 @@ const ModeMusique = (function () {
       uniform sampler2D lettres; uniform vec2 grille;
       uniform vec4 photo; // position et taille de la photo dans la fenetre
       // REGLAGE : ONDES IRREGULIERES (0. = cercles parfaits)
-      const float DESORDRE = 1.;
+      const float DESORDRE = 0.5.;
       float hasard(vec2 x){ return fract(sin(dot(x, vec2(12.9898, 78.233)))*43758.5453); }
       float bruit(vec2 x){ // bruit doux entre -1 et 1
         vec2 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
