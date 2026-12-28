@@ -838,6 +838,10 @@ const ModeMusique = (function () {
   let echantillon = null, surMicro = false;
   let rEnfonce = false, rDebut = 0, prise = null, limite = 0;
   const DUREE_MAX = 5; // REGLAGE : duree maximale d'un enregistrement (secondes)
+  // arpegiateur : les touches maintenues sont jouees une par une
+  let arpege = false, pas = 0, horloge = 0;
+  let tempo = 160; // REGLAGE : duree d'une note en millisecondes (fleches haut / bas)
+  const appuyees = new Set(), reserve = new Set();
   let effets = null, profondeur = null, echo = null;
 
   // REGLAGE : LES 9 SONS
@@ -1048,7 +1052,22 @@ const ModeMusique = (function () {
     eteindre(n);
     notes.delete(i);
   }
+  function avancer() {
+    clearTimeout(horloge);
+    if (!arpege || !reserve.size) { pas = 0; return; }
+    const base = Array.from(reserve).sort(function (a, b) { return a - b; });
+    // REGLAGE : MOTIF (les notes, puis les memes une octave au-dessus)
+    const motif = base.concat(base.map(function (n) { return n + 12; }));
+    const n = motif[pas++ % motif.length];
+    joue(n);
+    setTimeout(function () { stoppe(n, true); }, tempo * .8);
+    horloge = setTimeout(avancer, tempo);
+  }
   function toutCouper() {
+    clearTimeout(horloge);
+    appuyees.clear();
+    reserve.clear();
+    pas = 0;
     sustain = false;
     Array.from(notes.keys()).forEach(function (i) { stoppe(i, true); });
     tenues.clear();
@@ -1077,6 +1096,16 @@ const ModeMusique = (function () {
       if (!e.repeat) debutPrise();
       return;
     }
+    if (e.code === 'KeyQ') { // arpegiateur oui / non
+      e.preventDefault();
+      if (!e.repeat) { toutCouper(); arpege = !arpege; }
+      return;
+    }
+    if (arpege && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) { // vitesse
+      e.preventDefault();
+      tempo = Math.min(500, Math.max(60, tempo + (e.code === 'ArrowUp' ? -20 : 20)));
+      return;
+    }
     if (e.code === 'KeyB') { // B : ASCII oui / non
       e.preventDefault();
       if (!e.repeat) ascii = !ascii;
@@ -1095,7 +1124,13 @@ const ModeMusique = (function () {
     if (i < 0 && ['Tab','KeyZ','KeyX','KeyC','KeyV'].indexOf(e.code) < 0) return;
     e.preventDefault();
     if (e.repeat) return;
-    if (i >= 0) joue(i);
+    if (i >= 0 && arpege) {
+      const depart = !reserve.size;
+      appuyees.add(i);
+      reserve.add(i);
+      if (depart) avancer();
+    }
+    else if (i >= 0) joue(i);
     else if (e.code === 'Tab') pedale(true);
     else {
       if (e.code === 'KeyZ') octave = Math.max(1, octave - 1);
@@ -1106,10 +1141,17 @@ const ModeMusique = (function () {
   });
   addEventListener('keyup', function (e) {
     if (!actif) return;
-    if (e.code === 'Tab') pedale(false);
+    if (e.code === 'Tab') {
+      pedale(false);
+      if (arpege) reserve.forEach(function (n) { if (!appuyees.has(n)) reserve.delete(n); });
+    }
     if (e.code === 'KeyR') finPrise();
     const i = TOUCHES.indexOf(e.code);
-    if (i >= 0) stoppe(i);
+    if (i >= 0 && arpege) {
+      appuyees.delete(i);
+      if (!sustain) reserve.delete(i);
+    }
+    else if (i >= 0) stoppe(i);
   });
   addEventListener('blur', function () { finPrise(); toutCouper(); });
 
@@ -1289,6 +1331,7 @@ const ModeMusique = (function () {
     chateau = false;
     timbre = 0;
     surMicro = false;
+    arpege = false;
     audio();
     tremolo = reverb = false;
     reglerEffets();
