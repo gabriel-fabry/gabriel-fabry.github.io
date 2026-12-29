@@ -1240,6 +1240,14 @@ const ModeMusique = (function () {
   addEventListener('keydown', function (e) {
     if (!actif || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.matches && e.target.matches('input, textarea')) return;
+    // + et - : tempo de la boite a rythmes
+    const plus = e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+';
+    if (plus || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+      e.preventDefault();
+      // REGLAGE : 1.05 = 5 % plus vite ou plus lent a chaque appui
+      if (motif) motif.pas = Math.min(.6, Math.max(.06, motif.pas * (plus ? 1 / 1.05 : 1.05)));
+      return;
+    }
     // chiffres : 1 a 9 changent de son, 0 active / desactive le Vieux Chateau
     const chiffre = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
     if (chiffre) {
