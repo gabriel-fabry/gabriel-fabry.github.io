@@ -801,8 +801,37 @@
   .bouton-musique.enregistre[aria-pressed="true"] { color: #e00; }
   .ascii-vue { position: fixed; top: 0; left: 0; z-index: 6; pointer-events: none; }
   /* pas de mode musique sur mobile */
-  @media (max-width: 760px) {
+  @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
     .bouton-musique { display: none; }
+  }
+
+  /* --- TELEPHONE : SERIES EN DEFILEMENT (VOY, CAMARON) --- */
+  body.serie-defile aside {
+    position: sticky; top: 0; left: auto; bottom: auto;
+    width: auto; overflow: visible; z-index: 20;
+    background: var(--fond); pointer-events: auto;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 20px 10px;
+  }
+  body.serie-defile .nom { align-self: flex-start; margin-bottom: 10px; }
+  body.serie-defile #menu > ul { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  body.serie-defile #menu > ul > li { margin: 0; }
+  body.serie-defile nav ul ul { margin: 2px 0 0 14px; }
+  body.serie-defile main { margin: 0; padding: 0 20px 40px; max-width: none; min-height: auto; }
+  body.serie-defile main figure.defile img {
+    display: block; width: 100%; height: auto; max-width: 100%; margin: 0 auto 12px;
+  }
+  /* telephone tourne : menu compact, chaque image tient entiere a l'ecran */
+  @media (orientation: landscape) {
+    body.serie-defile aside {
+      flex-direction: row; align-items: flex-start; gap: 24px;
+      padding: calc(6px + env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 6px max(20px, env(safe-area-inset-left, 0px));
+    }
+    body.serie-defile .nom { margin: 0; white-space: nowrap; }
+    body.serie-defile main figure.defile img {
+      width: auto;
+      max-height: calc(100vh - var(--hauteur-menu, 50px) - 8px);
+      max-height: calc(100dvh - var(--hauteur-menu, 50px) - 8px);
+    }
   }
 </style>
 </head>
@@ -1535,7 +1564,7 @@ const ModeMusique = (function () {
   }
 
   // si la fenetre passe en format mobile, on revient a la normale
-  matchMedia('(max-width: 760px)').addEventListener('change', function (e) {
+  matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').addEventListener('change', function (e) {
     if (e.matches && actif) arreter();
   });
 
@@ -1947,8 +1976,62 @@ const ModeMusique = (function () {
            norm(serie.titre).indexOf("oldfashion") !== -1;
   }
 
+  /* --- AFFICHAGE TELEPHONE --- */
+  function estPetitEcran() {
+    return !!(window.matchMedia && window.matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches);
+  }
+  // REGLAGE : SERIES QUI DEFILENT VERTICALEMENT SUR TELEPHONE
+  const SERIES_DEFILEMENT = ["voy", "camaron"];
+  function estSerieDefilement(serie) {
+    const norm = function (t) {
+      return (t || "").normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
+    };
+    const noms = [serie.dossier, serie.titre];
+    SERIES.forEach(function (s) { // sous-series d'une rubrique VOY ou Camaron
+      if (s.sous && s.sous.indexOf(serie) !== -1) noms.push(s.titre, s.dossier);
+    });
+    return noms.some(function (n) {
+      return SERIES_DEFILEMENT.some(function (cle) { return norm(n).indexOf(cle) !== -1; });
+    });
+  }
+  function dessinerDefilement(serie) {
+    document.title = serie.titre + " - " + SITE.nom;
+    document.body.classList.add("serie-defile");
+    if (serie.texte) {
+      const p = document.createElement("p");
+      p.className = "texte";
+      p.textContent = serie.texte;
+      contenu.appendChild(p);
+    }
+    const fig = document.createElement("figure");
+    fig.className = "serie defile";
+    (serie.images || []).forEach(function (nom, k) {
+      const img = document.createElement("img");
+      img.loading = k < 2 ? "eager" : "lazy";
+      img.decoding = "async";
+      img.alt = SITE.nom + ", " + serie.titre + ", image " + (k + 1);
+      img.src = "images/" + serie.dossier + "/" + encodeURIComponent(nom).replace(/%23/g, '#');
+      fig.appendChild(img);
+    });
+    if (!fig.children.length) {
+      const p = document.createElement("p");
+      p.className = "vide";
+      p.textContent = "Bientôt.";
+      contenu.appendChild(p);
+      return;
+    }
+    contenu.appendChild(fig);
+    mesurerMenu();
+  }
+  function mesurerMenu() {
+    const menuHaut = document.querySelector("aside");
+    document.documentElement.style.setProperty("--hauteur-menu", menuHaut.offsetHeight + "px");
+  }
+  if (window.ResizeObserver) new ResizeObserver(mesurerMenu).observe(document.querySelector("aside"));
+
   function afficher() {
     document.body.classList.remove("page-accueil");
+    document.body.classList.remove("serie-defile");
     document.body.classList.remove("planche-ouverte");
     const ancienRafraichir = document.querySelector(".bouton-rafraichir");
     if (ancienRafraichir) ancienRafraichir.remove();
@@ -1956,7 +2039,7 @@ const ModeMusique = (function () {
     document.querySelectorAll(".chien-dort").forEach(function (el) { el.remove(); });
     arreterChienDort();
     if (!window.matchMedia ||
-        !window.matchMedia("(max-width: 760px)").matches) {
+        !estPetitEcran()) {
       creerChienDort();
     }
     reinitialiserPhysique();
@@ -2002,7 +2085,11 @@ const ModeMusique = (function () {
     contenu.replaceChildren();
 
     const nomDossier = serie.dossier.toUpperCase();
-    if (nomDossier === "PAO") {
+    if (estPetitEcran() && estSerieDefilement(serie)) {
+      dessinerDefilement(serie);
+    } else if (estPetitEcran() && (nomDossier === "PAO" || nomDossier === "CARNAVAL")) {
+      dessiner(serie); // une image a la fois, dans l'ordre, comme Pagemaster
+    } else if (nomDossier === "PAO") {
       dessinerPAO(serie);
     } else if (nomDossier === "CARNAVAL") {
       dessinerCarnaval(serie);
