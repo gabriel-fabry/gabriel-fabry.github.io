@@ -839,6 +839,9 @@
   @media (hover: none), (pointer: coarse) {
     #curseur-index { display: none !important; }
   }
+
+  /* Safari : pas de cadre bleu autour de la zone de l'image quand on joue au clavier */
+  #contenu:focus, #contenu:focus-visible { outline: none; }
 </style>
 </head>
 <body>
