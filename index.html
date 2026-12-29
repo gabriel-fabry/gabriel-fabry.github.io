@@ -816,10 +816,11 @@
   body.serie-defile #menu > ul { display: flex; flex-wrap: wrap; gap: 4px 18px; }
   body.serie-defile #menu > ul > li { margin: 0; }
   body.serie-defile nav ul ul { margin: 2px 0 0 14px; }
-  body.serie-defile main { margin: 0; padding: 0 20px 40px; max-width: none; min-height: auto; }
-  body.serie-defile main figure.defile img {
+  body.serie-defile main { margin: 0; padding: 0 20px; max-width: none; min-height: auto; }
+  body.serie-defile main figure.defile img, body.serie-defile .mosaique-defile {
     display: block; width: 100%; height: auto; max-width: 100%; margin: 0 auto 12px;
   }
+  body.serie-defile main figure.defile > :last-child { margin-bottom: 0; }
   /* telephone tourne : menu compact, chaque image tient entiere a l'ecran */
   @media (orientation: landscape) {
     body.serie-defile aside {
@@ -827,23 +828,13 @@
       padding: calc(6px + env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 6px max(20px, env(safe-area-inset-left, 0px));
     }
     body.serie-defile .nom { margin: 0; white-space: nowrap; }
-    body.serie-defile main figure.defile img {
+    body.serie-defile main figure.defile img, body.serie-defile .mosaique-defile {
       width: auto;
       max-height: calc(100vh - var(--hauteur-menu, 50px) - 8px);
       max-height: calc(100dvh - var(--hauteur-menu, 50px) - 8px);
     }
   }
 
-  /* EMOJIS SUR MOBILE : l'image entiere tient a l'ecran, en hauteur comme en largeur */
-  @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
-    .zone-interactive-conteneur.serie-emoji, .serie-emoji .vitrine { display: block; width: 100%; }
-    main figure.serie .serie-emoji .vitrine > img {
-      width: auto; height: auto; max-width: 100%;
-      max-height: calc(100vh - 40px);
-      max-height: calc(100dvh - 40px);
-      margin: 0 auto;
-    }
-  }
   /* pas de mot "index" qui suit le curseur sur un ecran tactile */
   @media (hover: none), (pointer: coarse) {
     #curseur-index { display: none !important; }
@@ -1995,20 +1986,6 @@ const ModeMusique = (function () {
   function estPetitEcran() {
     return !!(window.matchMedia && window.matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches);
   }
-  // REGLAGE : SERIES QUI DEFILENT VERTICALEMENT SUR TELEPHONE
-  const SERIES_DEFILEMENT = ["voy", "camaron"];
-  function estSerieDefilement(serie) {
-    const norm = function (t) {
-      return (t || "").normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
-    };
-    const noms = [serie.dossier, serie.titre];
-    SERIES.forEach(function (s) { // sous-series d'une rubrique VOY ou Camaron
-      if (s.sous && s.sous.indexOf(serie) !== -1) noms.push(s.titre, s.dossier);
-    });
-    return noms.some(function (n) {
-      return SERIES_DEFILEMENT.some(function (cle) { return norm(n).indexOf(cle) !== -1; });
-    });
-  }
   function dessinerDefilement(serie) {
     document.title = serie.titre + " - " + SITE.nom;
     document.body.classList.add("serie-defile");
@@ -2037,31 +2014,37 @@ const ModeMusique = (function () {
     }
     contenu.appendChild(fig);
 
-    // index a la fin du defilement : toucher une vignette ramene a l'image
-    const grille = document.createElement("div");
-    grille.className = "index-miniatures";
-    const grandes = Array.prototype.slice.call(fig.children);
-    grandes.forEach(function (grande, k) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.setAttribute("aria-label", "Image " + (k + 1));
-      const vignette = document.createElement("img");
-      vignette.loading = "lazy";
-      vignette.src = grande.src;
-      vignette.alt = "";
-      b.appendChild(vignette);
-      b.addEventListener("click", function () {
-        // les images precedentes doivent avoir leur hauteur avant de viser
-        const avant = grandes.slice(0, k + 1).map(function (g) {
-          g.loading = "eager";
-          return g.decode ? g.decode().catch(function () {}) : null;
-        });
-        Promise.all(avant).then(function () { grande.scrollIntoView(); });
-      });
-      grille.appendChild(b);
-    });
-    contenu.appendChild(grille);
+    if (EMOJI_EFFET && EMOJI_SERIES.indexOf(serie.dossier.toLowerCase()) !== -1) {
+      emojisEnDefilement(fig);
+    }
     mesurerMenu();
+  }
+  // remplace chaque photo par sa mosaique d'emojis quand elle approche de l'ecran
+  function emojisEnDefilement(fig) {
+    function convertir(img) {
+      function faire() {
+        if (!img.isConnected || !img.naturalWidth || !img.offsetHeight) return;
+        const c = construireCanvasEmojis(img, img.naturalWidth, img.naturalHeight, img.offsetWidth, img.offsetHeight);
+        if (!c) return; // sinon la photo reste affichee
+        c.className = "mosaique-defile";
+        c.setAttribute("role", "img");
+        c.setAttribute("aria-label", img.alt);
+        img.replaceWith(c);
+      }
+      img.loading = "eager";
+      if (img.complete && img.naturalWidth) faire();
+      else img.addEventListener("load", faire, { once: true });
+    }
+    const images = Array.prototype.slice.call(fig.querySelectorAll("img"));
+    if (!window.IntersectionObserver) { images.forEach(convertir); return; }
+    const guetteur = new IntersectionObserver(function (vues) {
+      vues.forEach(function (v) {
+        if (!v.isIntersecting) return;
+        guetteur.unobserve(v.target);
+        convertir(v.target);
+      });
+    }, { rootMargin: "100% 0px" });
+    images.forEach(function (img) { guetteur.observe(img); });
   }
   function mesurerMenu() {
     const menuHaut = document.querySelector("aside");
@@ -2125,10 +2108,8 @@ const ModeMusique = (function () {
     contenu.replaceChildren();
 
     const nomDossier = serie.dossier.toUpperCase();
-    if (estPetitEcran() && estSerieDefilement(serie)) {
+    if (estPetitEcran()) {
       dessinerDefilement(serie);
-    } else if (estPetitEcran() && (nomDossier === "PAO" || nomDossier === "CARNAVAL")) {
-      dessiner(serie); // une image a la fois, dans l'ordre, comme Pagemaster
     } else if (nomDossier === "PAO") {
       dessinerPAO(serie);
     } else if (nomDossier === "CARNAVAL") {
@@ -3418,7 +3399,8 @@ const ModeMusique = (function () {
   }
 
   function planchePermise() {
-    return true; // l'index existe aussi sur telephone
+    return !(window.matchMedia &&
+             window.matchMedia("(max-width: 760px)").matches);
   }
 
   // REGLAGE : INFRAROUGE AU SURVOL
@@ -4094,7 +4076,6 @@ const ModeMusique = (function () {
 
     const conteneur = document.createElement("div");
     conteneur.className = "zone-interactive-conteneur";
-    if (emojiActif) conteneur.classList.add("serie-emoji");
 
     const vitrine = document.createElement("div");
     vitrine.className = "vitrine";
@@ -4285,7 +4266,7 @@ const ModeMusique = (function () {
         placerCanvasEmojis(c, vitrine, img.offsetLeft, img.offsetTop, e.aw, e.ah);
         const ancienC = anciens[anciens.length - 1];
         const mn = c._mosaique, ma = ancienC && ancienC._mosaique;
-        const retourne = EMOJI_RETOURNEMENT && !mouvementReduit.matches && mn && (ancienC && !(estPetitEcran() && !(ma && ma.cols === mn.cols && ma.rgs === mn.rgs && ma.cellPx === mn.cellPx))
+        const retourne = EMOJI_RETOURNEMENT && !mouvementReduit.matches && mn && (ancienC
           ? ma && ma.cols === mn.cols && ma.rgs === mn.rgs && ma.cellPx === mn.cellPx &&
             lancerRetournement(c, ma, img._sensRetournement || 1, planifierVoisinsEmojis)
           : lancerRetournement(c, null, 1, planifierVoisinsEmojis));
@@ -4325,10 +4306,6 @@ const ModeMusique = (function () {
       if (!img.isConnected || !img.complete || !img.naturalWidth) return;
       const ex = vitrine.querySelector(".melange-canvas");
       if (!ex) return;
-      if (estPetitEcran() && ex._finir) { // retournement en cours : on repasse apres
-        setTimeout(rafraichirEmojis, 600);
-        return;
-      }
       if (Math.abs(parseFloat(ex.style.width) - img.offsetWidth) < 2 &&
           Math.abs(parseFloat(ex.style.height) - img.offsetHeight) < 2 &&
           ex.dataset.taille === String(tailleEmoji())) return;
