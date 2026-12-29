@@ -834,26 +834,20 @@
     }
   }
 
-  /* EMOJIS SUR MOBILE : le cadre doit avoir une largeur avant le chargement */
-  @media (max-width: 760px) {
-    .zone-interactive-conteneur.serie-emoji, .serie-emoji .vitrine { display: block; width: 100%; }
-    main figure.serie .serie-emoji .vitrine > img { width: 100%; height: auto; }
-  }
-
-  /* INDEX SUR TELEPHONE : grille de vignettes */
+  /* EMOJIS SUR MOBILE : l'image entiere tient a l'ecran, en hauteur comme en largeur */
   @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
-    .index-miniatures { width: 100%; height: auto; overflow: visible; gap: 8px !important; }
-    /* REGLAGE : NOMBRE DE COLONNES (ici 3) */
-    .index-miniatures button { width: calc((100% - 16px) / 3); height: auto !important; aspect-ratio: 1; }
-    main .index-miniatures.index-miniatures button img {
-      width: 100% !important; height: 100% !important; object-fit: contain;
+    .zone-interactive-conteneur.serie-emoji, .serie-emoji .vitrine { display: block; width: 100%; }
+    main figure.serie .serie-emoji .vitrine > img {
+      width: auto; height: auto; max-width: 100%;
+      max-height: calc(100vh - 40px);
+      max-height: calc(100dvh - 40px);
+      margin: 0 auto;
     }
   }
-  @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
-    .index-miniatures button { width: calc((100% - 40px) / 6); }
+  /* pas de mot "index" qui suit le curseur sur un ecran tactile */
+  @media (hover: none), (pointer: coarse) {
+    #curseur-index { display: none !important; }
   }
-  body.serie-defile .index-miniatures { margin-top: 28px; }
-  body.serie-defile main figure.defile img { scroll-margin-top: calc(var(--hauteur-menu, 100px) + 4px); }
 </style>
 </head>
 <body>
@@ -3757,7 +3751,8 @@ const ModeMusique = (function () {
 
   function construireCanvasEmojis(source, nw, nh, aw, ah) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const taille = tailleEmoji();
+    // REGLAGE : sur telephone, meme nombre de rangees d'emojis que sur ordinateur
+    const taille = estPetitEcran() ? ah / 90 : tailleEmoji();
     const cellPx = Math.max(4, Math.round(taille * dpr));
     const cols = Math.max(1, Math.round(aw / taille));
     const rgs = Math.max(1, Math.round(ah / taille));
@@ -4290,7 +4285,7 @@ const ModeMusique = (function () {
         placerCanvasEmojis(c, vitrine, img.offsetLeft, img.offsetTop, e.aw, e.ah);
         const ancienC = anciens[anciens.length - 1];
         const mn = c._mosaique, ma = ancienC && ancienC._mosaique;
-        const retourne = EMOJI_RETOURNEMENT && !mouvementReduit.matches && mn && (ancienC
+        const retourne = EMOJI_RETOURNEMENT && !mouvementReduit.matches && mn && (ancienC && !(estPetitEcran() && !(ma && ma.cols === mn.cols && ma.rgs === mn.rgs && ma.cellPx === mn.cellPx))
           ? ma && ma.cols === mn.cols && ma.rgs === mn.rgs && ma.cellPx === mn.cellPx &&
             lancerRetournement(c, ma, img._sensRetournement || 1, planifierVoisinsEmojis)
           : lancerRetournement(c, null, 1, planifierVoisinsEmojis));
@@ -4330,6 +4325,10 @@ const ModeMusique = (function () {
       if (!img.isConnected || !img.complete || !img.naturalWidth) return;
       const ex = vitrine.querySelector(".melange-canvas");
       if (!ex) return;
+      if (estPetitEcran() && ex._finir) { // retournement en cours : on repasse apres
+        setTimeout(rafraichirEmojis, 600);
+        return;
+      }
       if (Math.abs(parseFloat(ex.style.width) - img.offsetWidth) < 2 &&
           Math.abs(parseFloat(ex.style.height) - img.offsetHeight) < 2 &&
           ex.dataset.taille === String(tailleEmoji())) return;
