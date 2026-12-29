@@ -833,6 +833,27 @@
       max-height: calc(100dvh - var(--hauteur-menu, 50px) - 8px);
     }
   }
+
+  /* EMOJIS SUR MOBILE : le cadre doit avoir une largeur avant le chargement */
+  @media (max-width: 760px) {
+    .zone-interactive-conteneur.serie-emoji, .serie-emoji .vitrine { display: block; width: 100%; }
+    main figure.serie .serie-emoji .vitrine > img { width: 100%; height: auto; }
+  }
+
+  /* INDEX SUR TELEPHONE : grille de vignettes */
+  @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+    .index-miniatures { width: 100%; height: auto; overflow: visible; gap: 8px !important; }
+    /* REGLAGE : NOMBRE DE COLONNES (ici 3) */
+    .index-miniatures button { width: calc((100% - 16px) / 3); height: auto !important; aspect-ratio: 1; }
+    main .index-miniatures.index-miniatures button img {
+      width: 100% !important; height: 100% !important; object-fit: contain;
+    }
+  }
+  @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+    .index-miniatures button { width: calc((100% - 40px) / 6); }
+  }
+  body.serie-defile .index-miniatures { margin-top: 28px; }
+  body.serie-defile main figure.defile img { scroll-margin-top: calc(var(--hauteur-menu, 100px) + 4px); }
 </style>
 </head>
 <body>
@@ -2021,6 +2042,31 @@ const ModeMusique = (function () {
       return;
     }
     contenu.appendChild(fig);
+
+    // index a la fin du defilement : toucher une vignette ramene a l'image
+    const grille = document.createElement("div");
+    grille.className = "index-miniatures";
+    const grandes = Array.prototype.slice.call(fig.children);
+    grandes.forEach(function (grande, k) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("aria-label", "Image " + (k + 1));
+      const vignette = document.createElement("img");
+      vignette.loading = "lazy";
+      vignette.src = grande.src;
+      vignette.alt = "";
+      b.appendChild(vignette);
+      b.addEventListener("click", function () {
+        // les images precedentes doivent avoir leur hauteur avant de viser
+        const avant = grandes.slice(0, k + 1).map(function (g) {
+          g.loading = "eager";
+          return g.decode ? g.decode().catch(function () {}) : null;
+        });
+        Promise.all(avant).then(function () { grande.scrollIntoView(); });
+      });
+      grille.appendChild(b);
+    });
+    contenu.appendChild(grille);
     mesurerMenu();
   }
   function mesurerMenu() {
@@ -3378,8 +3424,7 @@ const ModeMusique = (function () {
   }
 
   function planchePermise() {
-    return !(window.matchMedia &&
-             window.matchMedia("(max-width: 760px)").matches);
+    return true; // l'index existe aussi sur telephone
   }
 
   // REGLAGE : INFRAROUGE AU SURVOL
@@ -4054,6 +4099,7 @@ const ModeMusique = (function () {
 
     const conteneur = document.createElement("div");
     conteneur.className = "zone-interactive-conteneur";
+    if (emojiActif) conteneur.classList.add("serie-emoji");
 
     const vitrine = document.createElement("div");
     vitrine.className = "vitrine";
