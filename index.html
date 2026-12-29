@@ -842,6 +842,10 @@ const ModeMusique = (function () {
   let arpege = false, pas = 0, horloge = 0;
   let tempo = 160; // REGLAGE : duree d'une note en millisecondes (fleches haut / bas)
   const appuyees = new Set(), reserve = new Set();
+  // rythme a la voix : espace maintenu = enregistrer, appui bref = arreter / relancer
+  let motif = null, rythme = 0, prochain = 0, casePas = 0, souffle = null;
+  let espace = false, espaceDebut = 0, prisePercu = null, limitePercu = 0;
+  const VOLUME_RYTHME = .5; // REGLAGE : volume de la batterie
   let effets = null, profondeur = null, echo = null;
 
   // REGLAGE : LES 9 SONS
@@ -997,6 +1001,161 @@ const ModeMusique = (function () {
     ondes.set(midi, { debut: performance.now(), amp: o ? o.amp : 0 });
     tenues.add(i);
   }
+  /* -- rythme a la voix -- */
+  // --ANALYSE-- repere les frappes, devine l'instrument et recale sur une grille
+  function analyserRythme(d, sr) {
+    const bloc = Math.round(sr * .005), env = [];
+    for (let k = 0; k + bloc <= d.length; k += bloc) {
+      let e = 0;
+      for (let j = k; j < k + bloc; j++) e += d[j] * d[j];
+      env.push(Math.sqrt(e / bloc));
+    }
+    const crete = env.reduce(function (a, b) { return Math.max(a, b); }, 0);
+    if (crete < .02) return null;
+    const calme = env.slice().sort(function (a, b) { return a - b; })[Math.floor(env.length * .2)];
+    const seuil = Math.max(crete * .12, calme * 3); // REGLAGE : SENSIBILITE
+    const frappes = [];
+    let dernier = -100;
+    for (let k = 0; k < env.length; k++) {
+      let avant = k ? env[k - 1] : 0;
+      for (let j = Math.max(0, k - 8); j < k; j++) avant = Math.min(avant, env[j]);
+      if (env[k] < seuil || env[k] < avant * 1.8 || k - dernier < 20) continue; // 100 ms mini
+      dernier = k;
+      // timbre des 50 premieres millisecondes
+      const de = k * bloc, a = Math.min(d.length, de + Math.round(sr * .05));
+      const coef = 1 - Math.exp(-2 * Math.PI * 300 / sr);
+      let grave = 0, total = 0, bas = 0, passages = 0, signe = 1;
+      for (let j = de; j < a; j++) {
+        bas += coef * (d[j] - bas);
+        grave += bas * bas; total += d[j] * d[j];
+        if (d[j] * signe < -crete * .02) { signe = -signe; passages++; }
+      }
+      const hauteur = passages / 2 / ((a - de) / sr);
+      const son = (grave / (total || 1) > .45 || hauteur < 500) ? 'caisse'
+        : hauteur < 1400 ? 'tom' : hauteur < 4500 ? 'clap' : 'charley';
+      frappes.push({ t: de / sr, son: son });
+    }
+    if (!frappes.length) return null;
+    // tempo : la duree de case qui colle le mieux aux frappes
+    const t0 = frappes[0].t;
+    let pasCase = .25, meilleur = Infinity;
+    for (let p = .11; p <= .32; p += .002) {
+      let erreur = 0;
+      frappes.forEach(function (f) { const x = (f.t - t0) / p; erreur += Math.abs(x - Math.round(x)); });
+      const note = erreur / frappes.length + .02 / p * .4; // prefere une grille simple
+      if (note < meilleur) { meilleur = note; pasCase = p; }
+    }
+    const cases = frappes.map(function (f) { return { n: Math.round((f.t - t0) / pasCase), son: f.son }; });
+    const longueur = Math.max(4, Math.ceil((cases[cases.length - 1].n + 1) / 4) * 4);
+    return { pas: pasCase, longueur: longueur, cases: cases };
+  }
+  // --FIN ANALYSE--
+
+  function frapper(son, t) {
+    const gain = ctx.createGain();
+    gain.connect(sortie);
+    function chute(v, duree) {
+      gain.gain.setValueAtTime(v * VOLUME_RYTHME, t);
+      gain.gain.exponentialRampToValueAtTime(.001, t + duree);
+    }
+    if (son === 'caisse' || son === 'tom') {
+      const osc = ctx.createOscillator(), tom = son === 'tom';
+      osc.frequency.setValueAtTime(tom ? 220 : 150, t);
+      osc.frequency.exponentialRampToValueAtTime(tom ? 100 : 45, t + .15);
+      chute(tom ? .7 : 1, tom ? .3 : .35);
+      osc.connect(gain); osc.start(t); osc.stop(t + .4);
+      return;
+    }
+    if (!souffle) { // bruit blanc pour le clap et le charleston
+      souffle = ctx.createBuffer(1, Math.floor(ctx.sampleRate * .3), ctx.sampleRate);
+      const b = souffle.getChannelData(0);
+      for (let k = 0; k < b.length; k++) b[k] = Math.random() * 2 - 1;
+    }
+    const source = ctx.createBufferSource(), filtre = ctx.createBiquadFilter();
+    source.buffer = souffle;
+    if (son === 'clap') {
+      filtre.type = 'bandpass'; filtre.frequency.value = 1500; filtre.Q.value = .8;
+      [0, .012, .024].forEach(function (r) {
+        gain.gain.setValueAtTime(VOLUME_RYTHME, t + r);
+        gain.gain.exponentialRampToValueAtTime(.05, t + r + .01);
+      });
+      gain.gain.setValueAtTime(VOLUME_RYTHME * .8, t + .036);
+      gain.gain.exponentialRampToValueAtTime(.001, t + .2);
+    } else {
+      filtre.type = 'highpass'; filtre.frequency.value = 7000;
+      chute(.6, .06);
+    }
+    source.connect(filtre).connect(gain);
+    source.start(t); source.stop(t + .25);
+  }
+  function couperRythme() { clearInterval(rythme); rythme = 0; }
+  function lancerRythme() {
+    couperRythme();
+    if (!motif || !audio()) return;
+    casePas = 0;
+    prochain = ctx.currentTime + .05;
+    rythme = setInterval(function () {
+      if (prochain < ctx.currentTime - .2) prochain = ctx.currentTime; // apres une mise en veille
+      while (prochain < ctx.currentTime + .12) {
+        motif.cases.forEach(function (c) { if (c.n === casePas) frapper(c.son, prochain); });
+        casePas = (casePas + 1) % motif.longueur;
+        prochain += motif.pas;
+      }
+    }, 25);
+  }
+  function debutRythme() {
+    if (espace || !audio()) return;
+    espace = true;
+    espaceDebut = performance.now();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) return;
+    const essai = espaceDebut;
+    // on attend un peu : un appui bref ne doit pas ouvrir le micro
+    setTimeout(function () {
+      if (!actif || !espace || essai !== espaceDebut) return;
+      couperRythme();
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+        .then(function (flux) {
+          function couperMicro() { flux.getTracks().forEach(function (p) { p.stop(); }); }
+          if (!actif || !espace || essai !== espaceDebut) { couperMicro(); return; }
+          const morceaux = [], magneto = new MediaRecorder(flux);
+          magneto.ondataavailable = function (e) { morceaux.push(e.data); };
+          magneto.onstop = function () {
+            couperMicro();
+            if (magneto.annule) return;
+            new Blob(morceaux).arrayBuffer()
+              .then(function (donnees) { return ctx.decodeAudioData(donnees); })
+              .then(function (son) {
+                if (!actif) return;
+                const trouve = analyserRythme(son.getChannelData(0), son.sampleRate);
+                if (!trouve) { alert("Aucune frappe entendue : essayez plus fort et plus détaché."); return; }
+                motif = trouve;
+                lancerRythme();
+              })
+              .catch(function () {});
+          };
+          magneto.start();
+          prisePercu = magneto;
+          bouton.classList.add('enregistre');
+          limitePercu = setTimeout(arreterPercu, 8000); // 8 secondes maximum
+        })
+        .catch(function () { alert("Micro indisponible : autorisez-le dans le navigateur."); });
+    }, 250);
+  }
+  function arreterPercu() {
+    clearTimeout(limitePercu);
+    if (bouton) bouton.classList.remove('enregistre');
+    if (prisePercu && prisePercu.state !== 'inactive') prisePercu.stop();
+    prisePercu = null;
+  }
+  function finRythme() {
+    if (!espace) return;
+    espace = false;
+    if (performance.now() - espaceDebut < 250) { // appui bref
+      if (rythme) couperRythme(); else lancerRythme();
+    }
+    arreterPercu();
+  }
+
   function joue(i) {
     if (!audio()) return;
     if (notes.has(i)) stoppe(i, true);
@@ -1106,6 +1265,11 @@ const ModeMusique = (function () {
       tempo = Math.min(500, Math.max(60, tempo + (e.code === 'ArrowUp' ? -20 : 20)));
       return;
     }
+    if (e.code === 'Space') { // rythme a la voix
+      e.preventDefault();
+      if (!e.repeat) debutRythme();
+      return;
+    }
     if (e.code === 'KeyB') { // B : ASCII oui / non
       e.preventDefault();
       if (!e.repeat) ascii = !ascii;
@@ -1146,6 +1310,7 @@ const ModeMusique = (function () {
       if (arpege) reserve.forEach(function (n) { if (!appuyees.has(n)) reserve.delete(n); });
     }
     if (e.code === 'KeyR') finPrise();
+    if (e.code === 'Space') { e.preventDefault(); finRythme(); }
     const i = TOUCHES.indexOf(e.code);
     if (i >= 0 && arpege) {
       appuyees.delete(i);
@@ -1153,7 +1318,7 @@ const ModeMusique = (function () {
     }
     else if (i >= 0) stoppe(i);
   });
-  addEventListener('blur', function () { finPrise(); toutCouper(); });
+  addEventListener('blur', function () { finPrise(); if (espace) { espace = false; arreterPercu(); } toutCouper(); });
 
   /* -- effet -- */
   function preparerGL() {
@@ -1342,6 +1507,10 @@ const ModeMusique = (function () {
   }
   function arreter() {
     actif = false;
+    espace = false;
+    if (prisePercu) prisePercu.annule = true;
+    arreterPercu();
+    couperRythme();
     rEnfonce = false;
     if (prise) prise.annule = true;
     arreterPrise();
